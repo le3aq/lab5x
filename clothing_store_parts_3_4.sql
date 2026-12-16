@@ -26,7 +26,7 @@ DELIMITER ;
 
 CALL save_product_statistics();
 SELECT * FROM product_statistics ORDER BY statistic_id DESC;
--- Ожидается для исходных данных: 10; 3580; 35800; 7000; 1500.
+
 
 -- 3.2. функции с локальными переменными и RETURN.
 DELIMITER //
