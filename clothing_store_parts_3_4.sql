@@ -28,7 +28,7 @@ CALL save_product_statistics();
 SELECT * FROM product_statistics ORDER BY statistic_id DESC;
 
 
--- 3.2. функции с локальными переменными и RETURN.
+-- 3.2. Функция получает номер категории, считает её товарные позиции, записывает результат в локальную переменную и возвращает число
 DELIMITER //
 CREATE FUNCTION count_category_products(input_category_id INT)
 RETURNS INT
@@ -86,14 +86,18 @@ DELIMITER ;
 
 -- проверку транзакции выполнять целиком за один запуск: 10 -> 11 -> 10.
 START TRANSACTION;
-SELECT * FROM product_counter;
+SELECT * 
+FROM product_counter;
 INSERT INTO products
     (product_name, category_id, size, price, stock_quantity)
 VALUES ('Тест триггера', 1, 'M', 1000.00, 1);
 SET @trigger_product_id = LAST_INSERT_ID();
-SELECT * FROM product_counter;
-DELETE FROM products WHERE product_id = @trigger_product_id;
-SELECT * FROM product_counter;
+SELECT * 
+FROM product_counter;
+DELETE FROM products 
+WHERE product_id = @trigger_product_id;
+SELECT * 
+FROM product_counter;
 ROLLBACK;
 
 -- 3.4. первый курсор: построчное создание резервного снимка.
@@ -109,16 +113,20 @@ CREATE TABLE IF NOT EXISTS products_backup (
 DELIMITER //
 CREATE PROCEDURE backup_products_cursor()
 BEGIN
-    DECLARE finished INT DEFAULT 0;
+    DECLARE finished INT DEFAULT 0; 
+-- объявляем флаг закончились ли строки.
+-- 0 — ещё читаем, 1 — строки закончились.
+
     DECLARE current_id INT;
     DECLARE current_name VARCHAR(150);
     DECLARE current_category INT;
     DECLARE current_size VARCHAR(10);
     DECLARE current_price DECIMAL(10,2);
     DECLARE current_quantity INT;
-    DECLARE product_cursor CURSOR FOR
+    DECLARE product_cursor CURSOR FOR -- выборка, которую будет читать курсор.
         SELECT product_id, product_name, category_id, size, price, stock_quantity
-        FROM products ORDER BY product_id;
+        FROM products
+        ORDER BY product_id;
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET finished = 1;
 
     DELETE FROM products_backup;
@@ -137,7 +145,7 @@ BEGIN
     CLOSE product_cursor;
 END//
 
--- 3.5. второй курсор: накопление стоимости складских остатков.
+-- 3.5. второй курсор: накопление стоимости складских остатков. вместо вставки накапливается сумма:
 CREATE PROCEDURE calculate_stock_cursor()
 BEGIN
     DECLARE finished INT DEFAULT 0;
@@ -161,9 +169,10 @@ END//
 DELIMITER ;
 
 CALL backup_products_cursor();
-SELECT * FROM products_backup ORDER BY product_id;
+SELECT * 
+FROM products_backup 
+ORDER BY product_id;
 CALL calculate_stock_cursor();
--- Ожидаемая стоимость исходного склада: 404200.
 
 -- 4.1. загрузка отдельного учебного датасета: 24 строки.
 CREATE TABLE IF NOT EXISTS sales_raw (
@@ -186,7 +195,7 @@ IGNORE 1 LINES
 
 SELECT COUNT(*) AS imported_rows FROM sales_raw;
 
--- 4.2. пропуски: превращаем пустые строки в NULL.
+-- 4.2. пропуски: превращаем пустые строки в NULL. Смысл — выбрать первое значение, которое не равно NULL.
 UPDATE sales_raw SET
     sale_date_text = NULLIF(TRIM(sale_date_text), ''),
     category_text = NULLIF(TRIM(category_text), ''),
@@ -218,17 +227,20 @@ JOIN sales_raw AS earlier_row
    AND later_row.raw_id > earlier_row.raw_id;
 
 SELECT COUNT(*) AS rows_after_deduplication FROM sales_raw;
--- После удаления двух повторов: 22 строки.
+-- после удаления двух повторов: 22 строки.
 
 -- 4.4. унификация написания категорий.
-UPDATE sales_raw SET category_text = CASE LOWER(TRIM(category_text))
-    WHEN 'футболки' THEN 'Футболки'
-    WHEN 'джинсы' THEN 'Джинсы'
-    WHEN 'куртки' THEN 'Куртки'
-    ELSE category_text
-END;
+UPDATE sales_raw SET category_text = CASE
+        WHEN LOWER(TRIM(category_text)) = 'футболки'
+            THEN 'Футболки'
+        WHEN LOWER(TRIM(category_text)) = 'джинсы'
+            THEN 'Джинсы'
+        WHEN LOWER(TRIM(category_text)) = 'куртки'
+            THEN 'Куртки'
+        ELSE category_text
+    END;
 
--- 4.5. преобразование типов. Неизвестные цены и количества остаются NULL.
+-- 4.5. преобразование типов. неизвестные цены и количества остаются NULL.
 CREATE TABLE IF NOT EXISTS sales_clean (
     sale_id INT NOT NULL PRIMARY KEY,
     sale_date DATE,
@@ -246,14 +258,21 @@ SELECT raw_id,
        CONVERT(quantity_text, SIGNED)
 FROM sales_raw;
 
-SELECT * FROM sales_clean ORDER BY sale_id;
+SELECT * 
+FROM sales_clean 
+ORDER BY sale_id;
 
 -- 4.6. выбросы: правило 1,5 межквартильного размаха.
 SELECT MAX(q1), MAX(q3) INTO @q1, @q3
 FROM (
-    SELECT PERCENTILE_CONT(0.25) WITHIN GROUP (ORDER BY price) OVER () AS q1,
-           PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY price) OVER () AS q3
-    FROM sales_clean WHERE price IS NOT NULL
+    SELECT
+        PERCENTILE_CONT(0.25)
+            WITHIN GROUP (ORDER BY price) OVER () AS q1,
+        PERCENTILE_CONT(0.75)
+            WITHIN GROUP (ORDER BY price) OVER () AS q3
+    FROM sales_clean
+    WHERE price IS NOT NULL
+-- цены, которых нет, пропускаем
 ) AS quartiles;
 SET @iqr = @q3 - @q1;
 SELECT @q1 AS q1, @q3 AS q3, @iqr AS iqr,
@@ -265,17 +284,22 @@ UPDATE sales_clean SET is_outlier = CASE
     WHEN price < @q1 - 1.5 * @iqr OR price > @q3 + 1.5 * @iqr THEN 1
     ELSE 0
 END;
-SELECT * FROM sales_clean WHERE is_outlier = 1;
--- Ожидаемый выброс: 999999.00. Значение сохраняется, но исключается из анализа.
+SELECT * 
+FROM sales_clean 
+WHERE is_outlier = 1;
 
 CREATE OR REPLACE VIEW sales_analysis AS
 SELECT sale_id, sale_date, category_name, price, quantity
 FROM sales_clean WHERE price IS NOT NULL AND is_outlier = 0;
+-- цена известна и цена не отмечена как выброс.
 
 -- 4.7. среднее, минимум, максимум, стандартное отклонение.
-SELECT COUNT(*) AS observation_count, ROUND(AVG(price), 2) AS average_price,
-       MIN(price) AS minimum_price, MAX(price) AS maximum_price,
-       ROUND(STDDEV_POP(price), 2) AS standard_deviation
+SELECT 
+    COUNT(*) AS observation_count, 
+    ROUND(AVG(price), 2) AS average_price,
+    MIN(price) AS minimum_price, 
+    MAX(price) AS maximum_price,
+    ROUND(STDDEV_POP(price), 2) AS standard_deviation
 FROM sales_analysis;
 
 -- медиана и квартили (непрерывные процентили).
@@ -285,8 +309,8 @@ SELECT DISTINCT
     PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY price) OVER () AS third_quartile
 FROM sales_analysis;
 
--- мода: все значения с максимальной частотой.
--- при равной частоте всех цен единственной моды нет.
+
+-- нутри WITH считаем, сколько раз встречается каждая цена. GROUP BY price собирает одинаковые цены вместе.
 WITH price_frequency AS (
     SELECT price, COUNT(*) AS frequency FROM sales_analysis GROUP BY price
 )
@@ -294,7 +318,7 @@ SELECT price, frequency FROM price_frequency
 WHERE frequency = (SELECT MAX(frequency) FROM price_frequency)
 ORDER BY price;
 
--- 4.8. ранжирование: одинаковым ценам соответствует одинаковый ранг.
+-- 4.8. ранжирование: одинаковым ценам соответствует одинаковый ранг. DENSE_RANK — присваивает места.
 SELECT sale_id, category_name, price,
        DENSE_RANK() OVER (ORDER BY price DESC) AS price_rank
 FROM sales_analysis ORDER BY price_rank, sale_id;
@@ -316,6 +340,7 @@ SELECT sale_date, category_name, price, previous_price,
        price - previous_price AS price_difference
 FROM previous_prices ORDER BY category_name, sale_date, sale_id;
 
+-- возьми две предыдущие строки и текущую
 -- 4.11. скользящее среднее по текущему и двум предыдущим наблюдениям.
 -- это три строки а не обязательно три календарных дня.
 
